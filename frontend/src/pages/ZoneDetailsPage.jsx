@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   MapPin, AlertTriangle, Users, Droplets, Package,
@@ -9,43 +9,6 @@ import { AIChatWidget } from '@/components/ai/AIChatWidget'
 import { backendZonesService } from '@/services/api'
 import { cn } from '@/lib/utils'
 
-const MOCK_ZONES = [
-  {
-    id: 'z1', name: 'Wayanad North', district: 'Wayanad', severity: 'critical', lat: 11.6, lng: 76.08,
-    volunteerCount: 42, resources: 32, population: 12000, affectedFamilies: 2800,
-    water: 25, food: 40, medical: 20, shelter: 60,
-    description: 'Severe flooding due to landslide blockage. Road connectivity lost.',
-    ngo: 'Red Cross India',
-  },
-  {
-    id: 'z2', name: 'Kozhikode Coast', district: 'Kozhikode', severity: 'high', lat: 11.25, lng: 75.77,
-    volunteerCount: 28, resources: 55, population: 8500, affectedFamilies: 1200,
-    water: 65, food: 50, medical: 45, shelter: 70,
-    description: 'Coastal flooding, fishing village evacuated. Temporary shelters operational.',
-    ngo: 'Kerala Rescue Force',
-  },
-  {
-    id: 'z3', name: 'Malappuram Central', district: 'Malappuram', severity: 'medium', lat: 11.07, lng: 76.07,
-    volunteerCount: 15, resources: 70, population: 5200, affectedFamilies: 680,
-    water: 75, food: 70, medical: 65, shelter: 80,
-    description: 'River overflow caused flash flooding. Containment in progress.',
-    ngo: 'Aid India',
-  },
-  {
-    id: 'z4', name: 'Thrissur Relief Camp', district: 'Thrissur', severity: 'stable', lat: 10.52, lng: 76.21,
-    volunteerCount: 60, resources: 88, population: 3800, affectedFamilies: 520,
-    water: 90, food: 85, medical: 90, shelter: 95,
-    description: 'Camp operational. All basic needs met. Awaiting return clearance.',
-    ngo: 'UNDP Kerala',
-  },
-  {
-    id: 'z5', name: 'Idukki Highland', district: 'Idukki', severity: 'low', lat: 9.9, lng: 77.1,
-    volunteerCount: 11, resources: 62, population: 2100, affectedFamilies: 290,
-    water: 70, food: 65, medical: 60, shelter: 72,
-    description: 'Moderate landslide risk. Roads cleared this morning.',
-    ngo: 'Caritas Kerala',
-  },
-]
 
 const SEVERITIES = ['All', 'Critical', 'High', 'Medium', 'Low', 'Stable']
 
@@ -70,11 +33,26 @@ function ResourceBar({ label, value, color }) {
 
 export default function ZoneDetailsPage() {
   const navigate = useNavigate()
-  const [zones] = useState(MOCK_ZONES)
+  const [zones, setZones] = useState([])
   const [selectedZone, setSelectedZone] = useState(null)
   const [search, setSearch] = useState('')
   const [filterSeverity, setFilterSeverity] = useState('All')
   const [closing, setClosing] = useState(false)
+  const [error, setError] = useState(null)
+  
+  useEffect(() => {
+    async function fetchZones() {
+      try {
+        const data = await backendZonesService.getAll()
+        setZones(data || [])
+        setError(null)
+      } catch (err) {
+        setError("Failed to load data. Check backend connection.")
+        setZones([])
+      }
+    }
+    fetchZones()
+  }, [])
 
   const handleCloseCrisis = async () => {
     if (!selectedZone) return
@@ -109,6 +87,13 @@ export default function ZoneDetailsPage() {
           </button>
         }
       />
+
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl mb-6 flex items-center gap-2">
+          <AlertTriangle className="w-5 h-5 text-red-400" />
+          {error}
+        </div>
+      )}
 
       <div className="grid lg:grid-cols-5 gap-6">
         {/* Zone list */}

@@ -1,3 +1,4 @@
+from __future__ import annotations
 import firebase_admin
 from firebase_admin import credentials, firestore, auth as firebase_auth, storage
 from utils.config import get_settings
@@ -29,9 +30,14 @@ def _init_firebase():
         _auth = firebase_auth
         _initialized = True
     except Exception as e:
-        print(f"⚠️  Firebase initialization warning: {e}")
-        print("   Running in mock mode — Firestore operations will be simulated")
-        _initialized = True
+        import logging
+        from fastapi import HTTPException
+        logger = logging.getLogger(__name__)
+        logger.error(f"Firebase initialization failed: {e}")
+        raise HTTPException(
+            status_code=500,
+            detail="Firebase not configured. Set FIREBASE_SERVICE_ACCOUNT_PATH in .env"
+        )
 
 
 def get_db():
@@ -73,8 +79,9 @@ class FirestoreService:
     def get_all(self, filters: list = None, order_by: str = None, desc: bool = True) -> list:
         query = self._collection()
         if filters:
+            from google.cloud.firestore_v1.base_query import FieldFilter
             for field, op, value in filters:
-                query = query.where(field, op, value)
+                query = query.where(filter=FieldFilter(field, op, value))
         if order_by:
             from google.cloud.firestore_v1 import Query
             direction = Query.DESCENDING if desc else Query.ASCENDING

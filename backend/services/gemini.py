@@ -1,7 +1,7 @@
 """
 Gemini AI service for NGO HELPER.
 Wraps google-generativeai SDK for:
-  - Chat completions (Gemini 2.0 Flash)
+  - Chat completions (Gemini 2.5 Flash)
   - Text embeddings (text-embedding-004)
   - Report analysis
   - Crisis recommendations
@@ -11,6 +11,7 @@ from utils.config import get_settings
 from tenacity import retry, stop_after_attempt, wait_exponential
 import logging
 import httpx
+import json
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ def _init_gemini():
         genai.configure(api_key=settings.gemini_api_key)
         _client_initialized = True
     else:
-        logger.warning("GEMINI_API_KEY not set — AI features will return mock responses")
+        raise RuntimeError("GEMINI_API_KEY not set in environment")
 
 
 SYSTEM_PROMPT = """You are an AI Disaster Coordination Assistant for the NGO HELPER platform.
@@ -44,25 +45,28 @@ When data is unavailable, say so explicitly."""
 
 
 @retry(stop=stop_after_attempt(3), wait=wait_exponential(multiplier=1, min=1, max=10))
-async def chat_with_gemini(message: str, context: dict = None) -> str:
+async def chat_with_gemini(message: str, context: dict = None, retrieved_memories: list = None) -> str:
     """Send a message to Gemini and get a response."""
     _init_gemini()
 
-    if not _client_initialized:
-        return _get_mock_response(message)
-
     try:
         model = genai.GenerativeModel(
-            model_name="gemini-2.0-flash",
+            model_name="gemini-2.5-flash",
             system_instruction=SYSTEM_PROMPT,
         )
 
-        prompt = message
+        prompt = ""
+        if retrieved_memories:
+            memories_str = "\n".join([f"- {m.get('title')}: {m.get('content')}" for m in retrieved_memories])
+            prompt = f"Relevant historical crisis data:\n{memories_str}\n\nUser question: {message}"
+        else:
+            prompt = message
+
         if context:
             zone_info = ""
             if context.get('zoneName'):
                 zone_info = f"\n\n[Current Context: Working in zone '{context['zoneName']}']"
-            prompt = message + zone_info
+            prompt += zone_info
 
         response = model.generate_content(prompt)
         return response.text
@@ -74,11 +78,6 @@ async def chat_with_gemini(message: str, context: dict = None) -> str:
 async def get_embeddings(texts: list[str]) -> list[list[float]]:
     """Generate embeddings for semantic search."""
     _init_gemini()
-
-    if not _client_initialized:
-        # Return mock embeddings for demo
-        import random
-        return [[random.uniform(-1, 1) for _ in range(768)] for _ in texts]
 
     try:
         embeddings = []
@@ -92,25 +91,21 @@ async def get_embeddings(texts: list[str]) -> list[list[float]]:
         return embeddings
     except Exception as e:
         logger.error(f"Embedding error: {e}")
-        import random
-        return [[random.uniform(-1, 1) for _ in range(768)] for _ in texts]
+        raise
 
 
 async def analyze_report(report_text: str) -> dict:
     """Extract structured insights from a field report."""
     _init_gemini()
 
-    if not _client_initialized:
-        return {
-            "summary": "Demo mode — configure GEMINI_API_KEY for real analysis",
-            "urgency": "medium",
-            "key_needs": ["food", "water", "medical"],
-            "affected_estimate": None,
-            "recommendations": ["Connect to real backend to enable AI analysis"],
-        }
-
     try:
-        model = genai.GenerativeModel("gemini-2.0-flash")
+        model = genai.GenerativeModel(
+            "gemini-2.5-flash",
+            generation_config=genai.GenerationConfig(
+                temperature=1,
+                thinking_config=genai.ThinkingConfig(thinking_budget=5000)
+            )
+        )
         prompt = f"""Analyze this disaster field report and extract structured information.
 
 REPORT:
@@ -127,7 +122,6 @@ Respond with a JSON object containing:
 Only return valid JSON."""
 
         response = model.generate_content(prompt)
-        import json
         text = response.text.strip()
         if text.startswith("```"):
             text = text.split("```")[1]
@@ -140,17 +134,8 @@ Only return valid JSON."""
 
 
 async def analyze_audio_report(audio_url: str) -> dict:
-    """Download audio blob from URL and extract structured JSON via Gemini 2.0 Flash."""
+    """Download audio blob from URL and extract structured JSON via Gemini 2.5 Flash."""
     _init_gemini()
-
-    if not _client_initialized:
-        return {
-            "need": "Demo mode — configure GEMINI_API_KEY",
-            "urgency": "high",
-            "location": "Unknown",
-            "language_detected": "English",
-            "population": None
-        }
 
     try:
         # Download audio stream
@@ -159,7 +144,7 @@ async def analyze_audio_report(audio_url: str) -> dict:
             resp.raise_for_status()
             audio_bytes = resp.content
 
-        model = genai.GenerativeModel("gemini-2.0-flash")
+        model = genai.GenerativeModel("gemini-2.5-flash")
         prompt = '''Analyze this disaster field audio report. It may be in English, Hindi, or Tamil.
 Translate/Transcribe the audio and extract a structured JSON containing:
 {
@@ -177,7 +162,6 @@ Only return valid JSON.'''
         ]
         
         response = model.generate_content(contents)
-        import json
         text = response.text.strip()
         if text.startswith("```"):
             text = text.split("```")[1]
@@ -199,15 +183,8 @@ async def get_zone_recommendations(zone_data: dict) -> list[str]:
     """Generate actionable recommendations for a specific zone."""
     _init_gemini()
 
-    if not _client_initialized:
-        return [
-            "Ensure daily volunteer headcount and check-in procedures",
-            "Pre-position medical supplies at zone entry point",
-            "Establish backup communication channel",
-        ]
-
     try:
-        model = genai.GenerativeModel("gemini-2.0-flash", system_instruction=SYSTEM_PROMPT)
+        model = genai.GenerativeModel("gemini-2.5-flash", system_instruction=SYSTEM_PROMPT)
         prompt = f"""Based on this zone's current status, provide 3-5 specific, actionable recommendations.
 
 Zone: {zone_data.get('name', 'Unknown')}
@@ -221,7 +198,6 @@ Population: {zone_data.get('population', 'unknown')}
 Return a JSON array of strings — each string is one recommendation."""
 
         response = model.generate_content(prompt)
-        import json
         text = response.text.strip()
         if text.startswith("```"):
             text = text.split("```")[1]
@@ -237,21 +213,9 @@ Return a JSON array of strings — each string is one recommendation."""
 async def analyze_causal_report(report_data: dict) -> dict:
     """Perform causal inference given a disaster report context."""
     _init_gemini()
-    
-    if not _client_initialized:
-        return {
-            "conflict_factor": 0.5,
-            "confidence": 0.8,
-            "y0_projection": "Conditions will slowly deteriorate without intervention.",
-            "y1_projection": "Targeted medical convoys will stabilize the region.",
-            "priority_score": 0.75,
-            "decision_risk": "moderate",
-            "recommendation": "Dispatch standard medical supply convoy.",
-            "reasoning_trace": "Demo mode — configure GEMINI_API_KEY for true causal reasoning."
-        }
 
     try:
-        model = genai.GenerativeModel("gemini-2.0-flash")
+        model = genai.GenerativeModel("gemini-2.5-flash")
         prompt = f"""You are an advanced Causal Inference Engine for disaster coordination.
 Evaluate the following disaster report data and output structured causal analytics identifying counterfactual scenarios (y0 and y1) and producing a risk-weighted recommendation.
 
@@ -272,7 +236,6 @@ Respond strictly with a JSON object containing EXACTLY these keys:
 Only return valid JSON."""
 
         response = model.generate_content(prompt)
-        import json
         text = response.text.strip()
         if text.startswith("```"):
             text = text.split("```")[1]
@@ -293,43 +256,27 @@ Only return valid JSON."""
         }
 
 
-async def analyze_dispatch_deduplication(current_dispatch: dict, existing_deployments: list) -> dict:
-    """Evaluate if a dispatch to a zone is redundant compared to other NGO activities."""
+async def analyze_dispatch_deduplication(active_dispatches: list) -> dict:
+    """Evaluate if dispatches to zones are redundant compared to other NGO activities within 500m radius."""
     _init_gemini()
-    
-    if not _client_initialized:
-        # Mock behavior for dev environments
-        return {
-            "classification": "duplicate" if len(existing_deployments) > 0 else "complementary",
-            "reasoning": "Demo Mode - fallback logic due to missing API key."
-        }
 
     try:
-        model = genai.GenerativeModel("gemini-2.0-flash")
+        model = genai.GenerativeModel("gemini-2.5-flash")
         
         prompt = f"""You are a disaster relief operations coordinator deduplicating efforts between NGOs.
-Given a NEW volunteer dispatch to a specific disaster zone, and a list of EXISTING deployments from OTHER NGOs, determine if they are redundant.
+Given a list of active volunteer dispatches to various disaster zones (including coordinates and zone IDs), identify which dispatches are going to overlapping zones within a 500m radius.
 
-NEW DISPATCH:
-{str(current_dispatch)[:1000]}
-
-EXISTING DEPLOYMENTS BY OTHER NGOs IN SAME ZONE:
-{str(existing_deployments)[:3000]}
-
-Classify this new dispatch into strictly one of these three categories:
-- "duplicate": Very similar roles/skills, essentially duplicating the exact same work.
-- "complementary": Might be related (e.g. medical vs logistics) but they synergize rather than collide.
-- "unrelated": Completely different operations.
+ACTIVE DISPATCHES:
+{str(active_dispatches)[:5000]}
 
 Return strictly a JSON object with this format:
 {{
-   "classification": "duplicate|complementary|unrelated",
-   "reasoning": "Brief 1-sentence reasoning"
+   "duplicates": ["ID of dispatch 1", "ID of dispatch 2", ...],
+   "recommendations": ["Recommendation on how to reroute or combine efforts", ...]
 }}
 Only return valid JSON."""
 
         response = model.generate_content(prompt)
-        import json
         text = response.text.strip()
         if text.startswith("```"):
             text = text.split("```")[1]
@@ -339,63 +286,38 @@ Only return valid JSON."""
     except Exception as e:
         logger.error(f"Deduplication analysis error: {e}")
         return {
-            "classification": "unrelated",
-            "reasoning": "Failed to analyze deployments due to system error."
+            "duplicates": [],
+            "recommendations": ["Failed to analyze deployments due to system error."]
         }
 
 
-async def generate_after_action_report(context_data: dict) -> dict:
+async def generate_after_action_report(zone_id: str, crisis_type: str, start_time: str, end_time: str, volunteers_deployed: int, resources_used: dict) -> str:
     """Generate an After Action Report from a closed crisis zone context."""
     _init_gemini()
-    
-    if not _client_initialized:
-        return {
-            "what_worked": ["Initial triage sorting", "Volunteer staging"],
-            "resource_gaps": ["Medical resupply delays", "Communication blackouts"],
-            "lessons_learned": ["Pre-position medical supplies before landfall", "Utilize decentralized comms"]
-        }
 
     try:
-        model = genai.GenerativeModel("gemini-2.0-flash")
+        model = genai.GenerativeModel("gemini-2.5-flash")
         prompt = f"""You are an After Action Report (AAR) expert for a disaster relief NGO.
-Given the following operational data from a successfully managed disaster zone that has now been closed, analyze the operation and extract tactical insights.
+Given the following operational data from a successfully managed disaster zone that has now been closed, generate a professional, full text After Action Report.
 
 CRISIS DATA:
-{str(context_data)[:5000]}
+Zone ID: {zone_id}
+Crisis Type: {crisis_type}
+Start Time: {start_time}
+End Time: {end_time}
+Volunteers Deployed: {volunteers_deployed}
+Resources Used: {str(resources_used)}
 
-Respond STRICTLY with a valid JSON object containing exactly these arrays of strings:
-{{
-   "what_worked": ["Brief point 1", "Brief point 2"],
-   "resource_gaps": ["Point 1", "Point 2"],
-   "lessons_learned": ["Point 1", "Point 2"]
-}}
-Only return valid JSON."""
+The report MUST include exactly these sections:
+- Summary
+- What Worked
+- What Failed
+- Recommendations
+
+Please output a comprehensive markdown text report."""
 
         response = model.generate_content(prompt)
-        import json
-        text = response.text.strip()
-        if text.startswith("```"):
-            text = text.split("```")[1]
-            if text.startswith("json"):
-                text = text[4:]
-        return json.loads(text)
+        return response.text
     except Exception as e:
         logger.error(f"AAR generation error: {e}")
-        return {
-            "what_worked": ["Data synthesis failed"],
-            "resource_gaps": ["Data synthesis failed"],
-            "lessons_learned": [f"Error: {str(e)}"]
-        }
-
-
-def _get_mock_response(message: str) -> str:
-    """Mock AI response when API not configured."""
-    responses = {
-        "water": "Recommendation: Deploy emergency water purification units. Contact Red Cross logistics for 5000L water tankers. Priority: Wayanad North (25% level).",
-        "volunteer": "Volunteer deployment suggestion: Shift 15 volunteers from Thrissur (staffed at 60+ capacity) to Wayanad North. Medical team of 5 should relocate by 14:00.",
-        "medical": "Medical supply alert: Wayanad North at 20% medical stock. Request emergency resupply from Kozhikode depot. ETA 2 hours via NH-766.",
-    }
-    for keyword, response in responses.items():
-        if keyword in message.lower():
-            return response
-    return "I'm the NGO HELPER AI assistant. Please configure your GEMINI_API_KEY to enable full AI capabilities. Currently running in demo mode with limited responses."
+        return f"Error generation after action report: {str(e)}"

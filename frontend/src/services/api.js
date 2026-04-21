@@ -50,15 +50,35 @@ export const analyticsService = {
 // Zone/volunteer/report endpoints (mirror Firestore via backend)
 export const backendZonesService = {
   getAll: () => api.get('/api/zones'),
+  getUnserved: () => api.get('/api/zones/unserved'),
   get: (id) => api.get(`/api/zones/${id}`),
   create: (data) => api.post('/api/zones', data),
   update: (id, data) => api.put(`/api/zones/${id}`, data),
   delete: (id) => api.delete(`/api/zones/${id}`),
   close: (id) => api.post(`/api/zones/${id}/close`),
+  checkDeduplication: (id) => api.get(`/api/zones/${id}/deduplication-check`),
+}
+
+export const backendDemoService = {
+  reset: () => api.post('/api/demo/reset'),
+  simulateCrisis: (scenario) => api.post('/api/demo/simulate-crisis', { scenario }),
+}
+
+export const backendVolunteersService = {
+  getBurnout: (id) => api.get(`/api/volunteers/${id}/burnout`),
 }
 
 export const backendReportsService = {
+  getAll: () => api.get('/api/reports'),
   analyse: (id) => api.post(`/api/reports/${id}/analyse`),
+  uploadVoiceReport: (formData) => api.post('/api/reports/voice', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  }),
+}
+
+export const coreService = {
+  health: () => api.get('/api/health'),
+  getMapsKey: () => api.get('/api/config/maps-key'),
 }
 
 export default api

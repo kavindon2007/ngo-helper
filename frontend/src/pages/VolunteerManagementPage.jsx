@@ -1,25 +1,10 @@
-import { useState } from 'react'
-import {
-  Users, Plus, Search, Filter, Phone, Mail,
-  MapPin, Star, Edit2, Trash2, CheckCircle, XCircle,
-} from 'lucide-react'
-import { PageHeader, SeverityBadge, EmptyState, DataTable } from '@/components/ui'
+import { useState, useEffect } from 'react'
+import { volunteersService } from '@/services/firestore'
+import { backendVolunteersService } from '@/services/api'
+import { Plus, Search, Star, MapPin, AlertTriangle, Phone, Mail, Edit2, Users } from 'lucide-react'
+import { PageHeader, DataTable, EmptyState } from '@/components/ui'
 import { AIChatWidget } from '@/components/ai/AIChatWidget'
 import { cn } from '@/lib/utils'
-
-const SKILLS = ['All', 'Medical', 'Logistics', 'Search & Rescue', 'Counseling', 'Communication', 'Engineering', 'Cooking']
-const STATUS_OPTS = ['All', 'Active', 'Standby', 'Deployed', 'Unavailable']
-
-const MOCK_VOLUNTEERS = [
-  { id: 'v1', name: 'Dr. Priya Nair', role: 'Medical Officer', skills: ['Medical', 'Counseling'], zone: 'Wayanad North', status: 'Deployed', phone: '+91 98765 43210', email: 'priya@medicorp.in', experience: 8, rating: 4.9 },
-  { id: 'v2', name: 'Arjun Menon', role: 'Logistics Coordinator', skills: ['Logistics', 'Communication'], zone: 'Kozhikode Coast', status: 'Active', phone: '+91 87654 32109', email: 'arjun@keralaidf.org', experience: 5, rating: 4.7 },
-  { id: 'v3', name: 'Fatima Begum', role: 'Search & Rescue Lead', skills: ['Search & Rescue', 'Engineering'], zone: 'Wayanad North', status: 'Deployed', phone: '+91 76543 21098', email: 'fatima.sr@gmail.com', experience: 6, rating: 4.8 },
-  { id: 'v4', name: 'Ravi Kumar', role: 'Communication Specialist', skills: ['Communication'], zone: null, status: 'Standby', phone: '+91 65432 10987', email: 'ravi.k@airtel.com', experience: 3, rating: 4.4 },
-  { id: 'v5', name: 'Ananya Pillai', role: 'Grief Counselor', skills: ['Counseling'], zone: 'Thrissur Relief Camp', status: 'Active', phone: '+91 54321 09876', email: 'ananya.p@mindfound.org', experience: 7, rating: 4.6 },
-  { id: 'v6', name: 'Suresh Babu', role: 'Civil Engineer', skills: ['Engineering', 'Logistics'], zone: 'Idukki Highland', status: 'Active', phone: '+91 43210 98765', email: 'suresh.eng@gmail.com', experience: 12, rating: 4.9 },
-  { id: 'v7', name: 'Meera Thomas', role: 'Nutritionist', skills: ['Cooking', 'Medical'], zone: 'Malappuram Central', status: 'Deployed', phone: '+91 32109 87654', email: 'meera.t@nutrition.in', experience: 4, rating: 4.5 },
-  { id: 'v8', name: 'Karim Shah', role: 'Field Coordinator', skills: ['Logistics', 'Communication'], zone: null, status: 'Unavailable', phone: '+91 21098 76543', email: 'karim.s@helput.org', experience: 9, rating: 4.3 },
-]
 
 const STATUS_COLORS = {
   Deployed: 'status-critical',
@@ -44,7 +29,17 @@ function VolunteerCard({ volunteer, onSelect, selected }) {
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-sm text-slate-100 truncate">{volunteer.name}</span>
+            <span className="font-semibold text-sm text-slate-100 truncate flex items-center gap-2">
+              {volunteer.name}
+              {volunteer.burnoutRisk && (
+                <div 
+                  className={cn("w-2.5 h-2.5 rounded-full shadow-sm", 
+                    volunteer.burnoutRisk.risk === 'HIGH' ? "bg-red-500" : 
+                    volunteer.burnoutRisk.risk === 'MEDIUM' ? "bg-amber-400" : "bg-green-500")}
+                  title={`Burnout Risk: ${volunteer.burnoutRisk.risk}`}
+                />
+              )}
+            </span>
             <span className={STATUS_COLORS[volunteer.status] + ' ml-2'}><span className="w-1.5 h-1.5 rounded-full bg-current" /> {volunteer.status}</span>
           </div>
           <div className="text-xs text-slate-400 mt-0.5">{volunteer.role}</div>
@@ -63,12 +58,37 @@ function VolunteerCard({ volunteer, onSelect, selected }) {
 }
 
 export default function VolunteerManagementPage() {
-  const [volunteers, setVolunteers] = useState(MOCK_VOLUNTEERS)
+  const [volunteers, setVolunteers] = useState([])
   const [search, setSearch] = useState('')
   const [filterSkill, setFilterSkill] = useState('All')
   const [filterStatus, setFilterStatus] = useState('All')
   const [selected, setSelected] = useState(null)
   const [viewMode, setViewMode] = useState('grid') // 'grid' | 'table'
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    let unsub
+    try {
+      unsub = volunteersService.listen(async data => {
+        if (data) {
+          // Fetch burnout risk for each volunteer
+          const enriched = await Promise.all(data.map(async v => {
+             try {
+                const burnoutRisk = await backendVolunteersService.getBurnout(v.id);
+                return { ...v, status: v.status.charAt(0).toUpperCase() + v.status.slice(1), burnoutRisk };
+             } catch (err) {
+                return { ...v, status: v.status.charAt(0).toUpperCase() + v.status.slice(1), burnoutRisk: {risk: 'LOW'} };
+             }
+          }))
+          setVolunteers(enriched)
+          setError(null)
+        }
+      })
+    } catch (err) {
+      setError("Failed to load data. Check backend connection.")
+    }
+    return () => unsub?.()
+  }, [])
 
   const filtered = volunteers.filter(v => {
     const matchSearch = v.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -92,6 +112,14 @@ export default function VolunteerManagementPage() {
           {row.name.split(' ').map(n => n[0]).join('').slice(0,2)}
         </div>
         <span className="font-medium text-slate-200">{v}</span>
+        {row.burnoutRisk && (
+           <div 
+             className={cn("w-2 h-2 rounded-full shadow-sm ml-1", 
+               row.burnoutRisk.risk === 'HIGH' ? "bg-red-500" : 
+               row.burnoutRisk.risk === 'MEDIUM' ? "bg-amber-400" : "bg-green-500")}
+             title={`Burnout Risk: ${row.burnoutRisk.risk}`}
+           />
+        )}
       </div>
     )},
     { key: 'role', label: 'Role' },
@@ -119,6 +147,13 @@ export default function VolunteerManagementPage() {
           </button>
         }
       />
+
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl mb-6 flex items-center gap-2">
+          <AlertTriangle className="w-5 h-5 text-red-400" />
+          {error}
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
@@ -232,7 +267,17 @@ export default function VolunteerManagementPage() {
                 {selected.name.split(' ').map(n => n[0]).join('').slice(0,2)}
               </div>
               <div>
-                <div className="font-bold text-white">{selected.name}</div>
+                <div className="font-bold text-white flex items-center gap-2">
+                  {selected.name}
+                  {selected.burnoutRisk && (
+                    <div 
+                      className={cn("w-2.5 h-2.5 rounded-full shadow-sm", 
+                        selected.burnoutRisk.risk === 'HIGH' ? "bg-red-500" : 
+                        selected.burnoutRisk.risk === 'MEDIUM' ? "bg-amber-400" : "bg-green-500")}
+                      title={`Burnout Risk: ${selected.burnoutRisk.risk}`}
+                    />
+                  )}
+                </div>
                 <div className="text-sm text-slate-400">{selected.role}</div>
                 <div className="mt-1"><span className={STATUS_COLORS[selected.status]}><span className="w-1.5 h-1.5 rounded-full bg-current inline-block mr-1" />{selected.status}</span></div>
               </div>

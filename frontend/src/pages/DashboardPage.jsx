@@ -4,56 +4,92 @@ import {
   AlertTriangle, MapPin, Users, TrendingUp, Activity,
   Clock, Shield, ArrowRight, RefreshCw, Zap,
 } from 'lucide-react'
-import { StatCard, SeverityBadge, PageHeader, LoadingSpinner } from '@/components/ui'
+import { StatCard, SeverityBadge, PageHeader, LoadingSpinner, HealthBanner } from '@/components/ui'
 import { DisasterMap } from '@/components/map/DisasterMap'
 import { AIChatWidget } from '@/components/ai/AIChatWidget'
 import { analyticsService } from '@/services/api'
 import { zonesService, alertsService } from '@/services/firestore'
 import { formatRelativeTime } from '@/lib/utils'
 
-const MOCK_ZONES = [
-  { id: 'z1', name: 'Wayanad North', severity: 'critical', lat: 11.6, lng: 76.08, volunteerCount: 42, resources: 32, population: 12000 },
-  { id: 'z2', name: 'Kozhikode Coast', severity: 'high', lat: 11.25, lng: 75.77, volunteerCount: 28, resources: 55, population: 8500 },
-  { id: 'z3', name: 'Malappuram Central', severity: 'medium', lat: 11.07, lng: 76.07, volunteerCount: 15, resources: 70, population: 5200 },
-  { id: 'z4', name: 'Thrissur Relief Camp', severity: 'stable', lat: 10.52, lng: 76.21, volunteerCount: 60, resources: 88, population: 3800 },
-  { id: 'z5', name: 'Idukki Highland', severity: 'low', lat: 9.9, lng: 77.1, volunteerCount: 11, resources: 62, population: 2100 },
-]
-
-const MOCK_ALERTS = [
-  { id: 'a1', message: 'Duplicate dispatch detected: Team Alpha and Team Bravo both heading to Wayanad North.', severity: 'critical', type: 'Duplicate dispatch alert', createdAt: new Date(Date.now() - 2 * 60000) },
-  { id: 'a2', message: 'Volunteer burnout risk: 15 volunteers at Kozhikode Coast have exceeded 14h shift.', severity: 'high', type: 'Burnout alert', createdAt: new Date(Date.now() - 18 * 60000) },
-  { id: 'a3', message: 'Data blind zone: No updates received from Malappuram East in the last 6 hours.', severity: 'medium', type: 'Data blind zone alert', createdAt: new Date(Date.now() - 45 * 60000) },
-  { id: 'a4', message: 'Potential bottleneck at Thrissur camp entrance.', severity: 'medium', type: 'General', createdAt: new Date(Date.now() - 2 * 3600000) },
-]
-
-const MOCK_REPORTS = [
-  { id: 'r1', title: 'Medical Supply Status', zone: 'Wayanad North', author: 'Dr. Priya Nair', status: 'analysed', time: new Date(Date.now() - 15 * 60000) },
-  { id: 'r2', title: 'Evacuation Headcount', zone: 'Kozhikode Coast', author: 'Arjun Menon', status: 'processing', time: new Date(Date.now() - 42 * 60000) },
-  { id: 'r3', title: 'Infrastructure Damage Assessment', zone: 'Idukki Highland', author: 'Field Team 4', status: 'analysed', time: new Date(Date.now() - 2 * 3600000) },
-  { id: 'r4', title: 'Food & Water Distribution', zone: 'Thrissur Relief Camp', author: 'Red Cross', status: 'uploaded', time: new Date(Date.now() - 5 * 3600000) },
-]
+import { backendReportsService, backendZonesService, backendDemoService } from '@/services/api'
 
 export default function DashboardPage() {
   const navigate = useNavigate()
-  const [zones, setZones] = useState(MOCK_ZONES)
-  const [alerts, setAlerts] = useState(MOCK_ALERTS)
+  const [zones, setZones] = useState([])
+  const [unservedZones, setUnservedZones] = useState([])
+  const [zoneFilter, setZoneFilter] = useState('all')
+  const [demoLoading, setDemoLoading] = useState(null)
+  const [alerts, setAlerts] = useState([])
+  const [reports, setReports] = useState([])
   const [loading, setLoading] = useState(false)
   const [lastRefresh, setLastRefresh] = useState(new Date())
+  const [error, setError] = useState(null)
+  const [dedupAlert, setDedupAlert] = useState(null)
 
   useEffect(() => {
-    let unsub
+    let unsubZones, unsubAlerts;
+    
+    // Attempt Firestore listeners
     try {
-      unsub = zonesService.listen(data => {
-        if (data.length > 0) setZones(data)
+      unsubZones = zonesService.listen(data => {
+        if (data && data.length > 0) {
+           setZones(data)
+           setError(null)
+        }
       })
-    } catch { /* use mock data */ }
-    try {
-      alertsService.listen(data => {
-        if (data.length > 0) setAlerts(data)
+      unsubAlerts = alertsService.listen(data => {
+        if (data && data.length > 0) setAlerts(data)
       })
-    } catch {}
-    return () => unsub?.()
-  }, [])
+    } catch (err) {
+      setError("Failed to load data. Check backend connection.")
+    }
+    
+    // Fetch reports and unserved zones over REST API
+    async function fetchReportsAndUnserved() {
+        try {
+            const data = await backendReportsService.getAll()
+            setReports(data || [])
+            setError(null)
+
+            const unserved = await backendZonesService.getUnserved()
+            setUnservedZones(unserved || [])
+        } catch (err) {
+            setError("Failed to load data. Check backend connection.")
+        }
+    }
+    fetchReportsAndUnserved()
+
+    return () => {
+       unsubZones?.();
+       unsubAlerts?.();
+    }
+  }, [lastRefresh])
+
+  useEffect(() => {
+    if (zones.length === 0) return;
+    const checkZones = async () => {
+      for (const z of zones) {
+        if (!z.id) continue;
+        try {
+          const res = await backendZonesService.checkDeduplication(z.id);
+          if (res.conflict) {
+            setDedupAlert({
+              zoneName: z.name,
+              ngos: res.involved_ngos.join(' and '),
+              recommendation: res.ai_recommendation
+            });
+            return; // only show one conflict at a time
+          }
+        } catch (err) {
+          console.error(err);
+        }
+      }
+      setDedupAlert(null);
+    };
+    checkZones();
+    const interval = setInterval(checkZones, 60000);
+    return () => clearInterval(interval);
+  }, [zones]);
 
   const highPriorityAlerts = alerts.filter(a => a.severity === 'critical' || a.severity === 'high').length
   const totalVolunteers = zones.reduce((s, z) => s + (z.volunteerCount || 0), 0)
@@ -81,8 +117,39 @@ export default function DashboardPage() {
     }
   }
 
+  async function handleDemoReset() {
+    setDemoLoading('reset')
+    try {
+      await backendDemoService.reset()
+      refresh()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setDemoLoading(null)
+    }
+  }
+
+  async function handleDemoSimulate(scenario) {
+    setDemoLoading(scenario)
+    try {
+      await backendDemoService.simulateCrisis(scenario)
+      refresh()
+    } catch (e) {
+      setError(e.message)
+    } finally {
+      setDemoLoading(null)
+    }
+  }
+
+  const oldestWait = unservedZones.length > 0 ? Math.max(...unservedZones.map(z => z.waiting_hours)) : 0
+  const oldestWaitDisplay = oldestWait > 0 ? `${oldestWait}h` : '0h'
+  const displayedZones = zoneFilter === 'unserved' ? zones.filter(z => unservedZones.some(u => u.id === z.id)) : zones
+
   return (
     <div className="animate-fade-in">
+      <div className="mb-4">
+        <HealthBanner />
+      </div>
       <PageHeader
         title="Crisis Command Center"
         subtitle={`Live situational overview · Last updated ${formatRelativeTime(lastRefresh)}`}
@@ -102,12 +169,82 @@ export default function DashboardPage() {
         }
       />
 
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl mb-6 flex items-center gap-2">
+          <AlertTriangle className="w-5 h-5 text-red-400" />
+          {error}
+        </div>
+      )}
+
+      {dedupAlert && (
+        <div className="bg-orange-500/10 border border-orange-500/20 text-orange-400 p-4 rounded-xl mb-6 flex flex-col gap-2">
+          <div className="flex items-center gap-2 font-bold">
+             <AlertTriangle className="w-5 h-5" /> 
+             ⚠️ NGO coordination needed: {dedupAlert.ngos} both dispatching to {dedupAlert.zoneName}.
+          </div>
+          <div className="text-sm pl-7 text-orange-300">
+             AI recommendation: {dedupAlert.recommendation}
+          </div>
+        </div>
+      )}
+
+      {/* Demo Controls */}
+      {import.meta.env.DEV && (
+        <div className="bg-slate-800/50 border border-purple-500/30 p-4 rounded-xl mb-6">
+          <div className="flex items-center gap-2 mb-3">
+            <Zap className="w-5 h-5 text-purple-400" />
+            <h3 className="font-semibold text-purple-100">Demo Controls (Dev Mode Only)</h3>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button 
+              onClick={handleDemoReset} 
+              disabled={!!demoLoading}
+              className="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm font-medium rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
+            >
+              {demoLoading === 'reset' ? <LoadingSpinner size="sm" /> : <RefreshCw className="w-4 h-4" />}
+              Reset Data
+            </button>
+            <button 
+              onClick={() => handleDemoSimulate('flood')}
+              disabled={!!demoLoading}
+              className="px-4 py-2 bg-blue-600/20 hover:bg-blue-600/30 text-blue-400 border border-blue-500/30 text-sm font-medium rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
+            >
+              {demoLoading === 'flood' ? <LoadingSpinner size="sm" /> : <Zap className="w-4 h-4" />}
+              Simulate Flood Crisis
+            </button>
+            <button 
+               onClick={() => handleDemoSimulate('health_camp')}
+               disabled={!!demoLoading}
+               className="px-4 py-2 bg-green-600/20 hover:bg-green-600/30 text-green-400 border border-green-500/30 text-sm font-medium rounded-lg transition-colors flex items-center gap-2 disabled:opacity-50"
+             >
+               {demoLoading === 'health_camp' ? <LoadingSpinner size="sm" /> : <Activity className="w-4 h-4" />}
+               Simulate Health Camp
+             </button>
+          </div>
+        </div>
+      )}
+
       {/* Stats row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 mb-6">
         <StatCard label="Active Zones" value={zones.length} icon={MapPin} delta="+2" trend="today" />
         <StatCard label="High Priority Alerts" value={highPriorityAlerts} icon={AlertTriangle} iconColor="text-crisis-red" delta={`+${highPriorityAlerts}`} trend="need attention" />
         <StatCard label="Active Volunteers" value={totalVolunteers.toLocaleString()} icon={Users} iconColor="text-crisis-teal" delta="+34" trend="24h" />
-        <StatCard label="Ongoing Interventions" value={ongoingInterventions} icon={Activity} iconColor="text-amber-400" delta="+5" trend="in progress" />
+        
+        <div 
+          onClick={() => setZoneFilter(zoneFilter === 'all' ? 'unserved' : 'all')}
+          className={`cursor-pointer transition-all duration-300 ${zoneFilter === 'unserved' ? 'ring-2 ring-amber-400 rounded-xl' : ''}`}
+        >
+          <StatCard 
+            label="Unserved Zones" 
+            value={unservedZones.length} 
+            icon={Clock} 
+            iconColor="text-amber-400" 
+            delta={`oldest waiting ${oldestWaitDisplay}`} 
+            trend="needs attention" 
+          />
+        </div>
+
+        <StatCard label="Interventions" value={ongoingInterventions} icon={Activity} iconColor="text-blue-400" delta="+5" trend="in progress" />
       </div>
 
       {/* Map + Alerts */}
@@ -126,7 +263,8 @@ export default function DashboardPage() {
             </div>
             <div className="h-[420px]">
               <DisasterMap
-                zones={zones}
+                zones={displayedZones}
+                unservedZones={unservedZones}
                 center={{ lat: 10.8, lng: 76.27 }}
                 zoom={8}
                 onZoneClick={z => navigate(`/zones/${z.id}`)}
@@ -199,29 +337,29 @@ export default function DashboardPage() {
               </tr>
             </thead>
             <tbody>
-              {MOCK_REPORTS.map(report => (
+              {reports.map(report => (
                 <tr key={report.id} className="table-row cursor-pointer" onClick={() => navigate('/reports')}>
                   <td className="py-3 px-4">
-                    <span className="font-medium text-slate-200">{report.title}</span>
+                    <span className="font-medium text-slate-200">{report.title || report.name}</span>
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-2">
                        <MapPin className="w-3 h-3 text-slate-500" />
-                       <span className="text-slate-300">{report.zone}</span>
+                       <span className="text-slate-300">{report.zone || "All Zones"}</span>
                     </div>
                   </td>
-                  <td className="py-3 px-4 text-slate-300">{report.author}</td>
+                  <td className="py-3 px-4 text-slate-300">{report.author || report.uploaded_by}</td>
                    <td className="py-3 px-4">
                     {report.status === 'analysed' ? (
                       <span className="inline-flex items-center rounded-full bg-crisis-green/10 px-2 py-0.5 text-xs font-medium text-crisis-green border border-crisis-green/20">Analyzed</span>
-                    ) : report.status === 'processing' ? (
+                    ) : (report.status === 'processing' || report.status === 'processed') ? (
                       <span className="inline-flex items-center rounded-full bg-amber-400/10 px-2 py-0.5 text-xs font-medium text-amber-400 border border-amber-400/20">Processing</span>
                     ) : (
                       <span className="inline-flex items-center rounded-full bg-slate-500/10 px-2 py-0.5 text-xs font-medium text-slate-400 border border-slate-500/20">Uploaded</span>
                     )}
                   </td>
                   <td className="py-3 px-4 text-slate-400 text-xs">
-                    {formatRelativeTime(report.time)}
+                    {formatRelativeTime(report.time || report.created_at)}
                   </td>
                   <td className="py-3 px-4">
                     <button className="text-xs text-amber-400 hover:text-amber-300 flex items-center gap-1 transition-colors">

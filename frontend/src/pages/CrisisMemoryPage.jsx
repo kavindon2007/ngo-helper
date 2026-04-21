@@ -8,54 +8,6 @@ import { aiService } from '@/services/api'
 import { formatRelativeTime } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 
-const MOCK_MEMORIES = [
-  {
-    id: 'm1',
-    title: 'Kerala Floods 2018 — Medical Resource Allocation',
-    content: 'During the 2018 Kerala floods, medical triage at Thrissur used a 3-team system: initial assessment, stabilization, and evacuation. Shortage of IV fluids was critical on Day 5. Resolution: airlift from Pune warehouse.',
-    tags: ['medical', 'logistics', 'kerala', 'flood'],
-    zone: 'Thrissur',
-    date: '2018-08-17',
-    relevanceScore: 0.94,
-    disaster: 'Kerala Floods 2018',
-    what_worked: ["3-team triage system safely segregated casualties", "Direct airlift pipelines localized trauma"],
-    resource_gaps: ["IV fluid completely exhausted on block D", "Blood supply chains compromised by structural damage"],
-    lessons_learned: ["Always establish local IV stockpiles preceding peak evacuation routes", "Never rely solely on roads for biological materials"]
-  },
-  {
-    id: 'm2',
-    title: 'Odisha Cyclone 2019 — Volunteer Coordination Protocol',
-    content: 'Deployed 1,200 volunteers across 40 zones in 48 hours using zone captain model. Communication via WhatsApp groups failed — migrated to Signal. Daily briefing at 6 AM + 6 PM worked effectively.',
-    tags: ['volunteers', 'coordination', 'cyclone', 'communication'],
-    zone: 'All Zones',
-    date: '2019-10-04',
-    relevanceScore: 0.88,
-    disaster: 'Cyclone Fani 2019',
-  },
-  {
-    id: 'm3',
-    title: 'Chennai Floods 2015 — Supply Chain Lessons',
-    content: 'Pre-positioned stockpiles at 3 nodal points reduced delivery delays by 60%. Key insight: never position all critical supplies at a single hub. Duplicate medical kits across all shelters saved lives.',
-    tags: ['supply', 'logistics', 'flood', 'lessons'],
-    zone: 'Chennai',
-    date: '2015-11-30',
-    relevanceScore: 0.82,
-    disaster: 'Chennai Floods 2015',
-  },
-  {
-    id: 'm4',
-    title: 'Assam Floods 2022 — Shelter Management',
-    content: 'Emergency shelter capacity at 110% pressure. Solved with modular tent expansion. Mental health crisis in children post-7 days. Counselors deployed from day 3 onwards in next activation.',
-    tags: ['shelter', 'mental health', 'children', 'assam'],
-    zone: 'Assam',
-    date: '2022-07-12',
-    relevanceScore: 0.79,
-    disaster: 'Assam Floods 2022',
-    what_worked: ["Modular tent expansion scaled efficiently", "Counselors stabilized child trauma"],
-    resource_gaps: ["Psychiatric medications delayed by 48 hrs"],
-    lessons_learned: ["Deploy childhood counselors dynamically on day 3", "Stock reserve mental health kits natively"]
-  },
-]
 
 const SUGGESTED_QUERIES = [
   'Water shortage resolution strategies',
@@ -72,6 +24,7 @@ export default function CrisisMemoryPage() {
   const [searched, setSearched] = useState(false)
   const [selectedMemory, setSelectedMemory] = useState(null)
   const [storingNew, setStoringNew] = useState(false)
+  const [error, setError] = useState(null)
 
   async function handleSearch(q) {
     const searchQuery = q || query
@@ -84,19 +37,10 @@ export default function CrisisMemoryPage() {
     try {
       const res = await aiService.searchMemory(searchQuery)
       setResults((res.results || []).slice(0, 2))
-    } catch {
-      // Use mock data in demo mode
-      const localMatches = MOCK_MEMORIES.filter(m =>
-        (m.content && m.content.toLowerCase().includes(searchQuery.toLowerCase())) ||
-        m.tags.some(t => searchQuery.toLowerCase().includes(t)) ||
-        m.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (m.what_worked && m.what_worked.some(w => w.toLowerCase().includes(searchQuery.toLowerCase())))
-      )
-      
-      setResults(localMatches.length > 0
-        ? localMatches.slice(0, 2)
-        : MOCK_MEMORIES.sort(() => 0.5 - Math.random()).slice(0, 2)
-      )
+      setError(null)
+    } catch (err) {
+      setError("Failed to load data. Check backend connection.")
+      setResults([])
     } finally {
       setLoading(false)
     }
@@ -117,6 +61,13 @@ export default function CrisisMemoryPage() {
           </button>
         }
       />
+
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl mb-6 flex items-center gap-2">
+          <AlertTriangle className="w-5 h-5 text-red-400" />
+          {error}
+        </div>
+      )}
 
       {/* Search section */}
       <div className="glass-card p-6 mb-6">
@@ -198,9 +149,6 @@ export default function CrisisMemoryPage() {
           {!searched && !loading && (
             <div>
               <h3 className="text-xs text-slate-400 uppercase tracking-wide font-medium mb-3">Recent Memories</h3>
-              {MOCK_MEMORIES.map(m => (
-                <MemoryCard key={m.id} memory={m} selected={selectedMemory?.id === m.id} onSelect={setSelectedMemory} />
-              ))}
             </div>
           )}
 

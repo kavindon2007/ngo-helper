@@ -1,3 +1,4 @@
+from __future__ import annotations
 from fastapi import HTTPException, Depends, Security
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from services.firebase_service import get_auth, FirestoreService
@@ -10,18 +11,15 @@ async def get_current_user(
 ) -> dict:
     """Verify Firebase ID token and return decoded claims."""
     if not credentials:
-        raise HTTPException(status_code=401, detail="Not authenticated")
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
     token = credentials.credentials
     try:
         auth = get_auth()
-        if auth is None:
-            # Demo mode — return a mock user
-            return {"uid": "demo_user", "email": "demo@ngohelper.com", "name": "Demo User"}
         decoded = auth.verify_id_token(token)
         return decoded
-    except Exception as e:
-        raise HTTPException(status_code=401, detail=f"Invalid or expired token: {str(e)}")
+    except Exception:
+        raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 async def get_current_user_with_role(user: dict = Depends(get_current_user)) -> dict:
@@ -42,8 +40,6 @@ async def get_current_user_with_role(user: dict = Depends(get_current_user)) -> 
 
 def require_role(allowed_roles: list[str]):
     def role_checker(user: dict = Depends(get_current_user_with_role)):
-        if user.get("uid") == "demo_user":
-            return user  # bypass in demo mode
         if user.get("role") not in allowed_roles:
             raise HTTPException(
                 status_code=403, 

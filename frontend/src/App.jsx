@@ -13,6 +13,7 @@ const VolunteerManagementPage = lazy(() => import('@/pages/VolunteerManagementPa
 const ReportsUploadPage = lazy(() => import('@/pages/ReportsUploadPage'))
 const CrisisMemoryPage = lazy(() => import('@/pages/CrisisMemoryPage'))
 const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage'))
+const Demo = lazy(() => import('@/components/demo').then(module => ({ default: module.Demo })))
 
 const PageLoader = () => (
   <div className="flex h-[80vh] w-full items-center justify-center">
@@ -24,6 +25,7 @@ function AppRoutes() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/demo" element={<Demo />} />
       <Route
         path="/*"
         element={

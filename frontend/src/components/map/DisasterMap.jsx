@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Loader } from '@googlemaps/js-api-loader'
-import { googleMapsApiKey } from '@/lib/config'
+import { coreService } from '@/services/api'
 import { LoadingSpinner } from '@/components/ui'
-import { MapPin } from 'lucide-react'
+import { MapPin, Layers } from 'lucide-react'
 
 const SEVERITY_COLORS = {
   critical: '#ef4444',
@@ -12,24 +12,36 @@ const SEVERITY_COLORS = {
   stable: '#14b8a6',
 }
 
-export function DisasterMap({ zones = [], center = { lat: 20.593, lng: 78.962 }, zoom = 5, onZoneClick }) {
+export function DisasterMap({ zones = [], unservedZones = [], center = { lat: 20.593, lng: 78.962 }, zoom = 5, onZoneClick }) {
   const mapRef = useRef(null)
   const mapInstance = useRef(null)
   const markersRef = useRef([])
+  const heatmapLayerRef = useRef(null)
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(null)
+  const [showHeatmap, setShowHeatmap] = useState(false)
+
+  const [mapKey, setMapKey] = useState(null)
 
   useEffect(() => {
+    coreService.getMapsKey()
+      .then(res => setMapKey(res.key))
+      .catch(err => setError('Failed to grab map API credentials'))
+  }, [])
+
+  useEffect(() => {
+    if (!mapKey) return
+
     const loader = new Loader({
-      apiKey: googleMapsApiKey,
+      apiKey: mapKey,
       version: 'weekly',
-      libraries: ['marker', 'geometry'],
+      libraries: ['marker', 'geometry', 'visualization'],
     })
 
     loader.load()
       .then(() => setLoaded(true))
       .catch(e => setError(e.message))
-  }, [])
+  }, [mapKey])
 
   useEffect(() => {
     if (!loaded || !mapRef.current) return
@@ -106,6 +118,41 @@ export function DisasterMap({ zones = [], center = { lat: 20.593, lng: 78.962 },
     })
   }, [zones, loaded, onZoneClick])
 
+  // Render heatmap
+  useEffect(() => {
+    if (!mapInstance.current || !loaded || !window.google.maps.visualization) return
+
+    if (!heatmapLayerRef.current) {
+      heatmapLayerRef.current = new window.google.maps.visualization.HeatmapLayer({
+        radius: 40,
+        opacity: 0.8,
+        gradient: [
+          'rgba(0, 255, 0, 0)',
+          'rgba(34, 197, 94, 1)',  // green
+          'rgba(234, 179, 8, 1)',  // yellow
+          'rgba(239, 68, 68, 1)'   // red
+        ]
+      })
+    }
+
+    if (showHeatmap && unservedZones && unservedZones.length > 0) {
+      const data = unservedZones.map(z => ({
+        location: new window.google.maps.LatLng(z.lat, z.lng),
+        weight: z.waiting_hours || 1
+      }))
+      heatmapLayerRef.current.setData(data)
+      heatmapLayerRef.current.setMap(mapInstance.current)
+    } else {
+      heatmapLayerRef.current.setMap(null)
+    }
+
+    return () => {
+      if (heatmapLayerRef.current) {
+        heatmapLayerRef.current.setMap(null)
+      }
+    }
+  }, [unservedZones, showHeatmap, loaded])
+
   if (error) {
     return (
       <div className="map-container flex items-center justify-center bg-navy-950/60 h-full min-h-[300px]">
@@ -125,6 +172,15 @@ export function DisasterMap({ zones = [], center = { lat: 20.593, lng: 78.962 },
           <LoadingSpinner size="md" />
         </div>
       )}
+      <div className="absolute top-4 right-4 z-20">
+        <button 
+          onClick={() => setShowHeatmap(!showHeatmap)}
+          className={`px-3 py-1.5 text-xs font-semibold rounded-lg border shadow-sm backdrop-blur-md flex items-center gap-1.5 transition-all ${showHeatmap ? 'bg-amber-500/20 text-amber-400 border-amber-500/30' : 'bg-slate-800/80 text-slate-300 border-white/10 hover:bg-slate-700/80'}`}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          {showHeatmap ? 'Heatmap Active' : 'Show Unserved Heatmap'}
+        </button>
+      </div>
       <div ref={mapRef} className="w-full h-full" />
     </div>
   )

@@ -3,7 +3,8 @@ from pydantic import BaseModel
 from services.gemini import chat_with_gemini, get_zone_recommendations
 from services.crisis_memory import search_memories, store_memory
 from utils.auth import get_current_user
-from typing import Optional
+from typing import Optional, List, Dict, Any
+from agents.orchestrator import run_orchestration_pipeline
 
 router = APIRouter()
 
@@ -32,8 +33,15 @@ class MemoryStoreRequest(BaseModel):
 async def ai_chat(request: ChatRequest, user: dict = Depends(get_current_user)):
     """Chat with Gemini AI assistant."""
     try:
-        response = await chat_with_gemini(request.message, request.context or {})
-        return {"response": response, "model": "gemini-2.0-flash"}
+        # Search for relevant memories for RAG
+        retrieved_memories = await search_memories(request.message, top_k=3)
+        
+        response = await chat_with_gemini(
+            message=request.message, 
+            context=request.context or {},
+            retrieved_memories=retrieved_memories
+        )
+        return {"response": response, "model": "gemini-2.5-flash"}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -88,5 +96,23 @@ async def generate_zone_summary(zone_id: str, user: dict = Depends(get_current_u
         prompt = f"Generate a concise operational situation report for disaster zone {zone_id}. Include key risks, current resource status, and priority actions. Keep it under 150 words."
         summary = await chat_with_gemini(prompt, {"zoneId": zone_id})
         return {"zone_id": zone_id, "summary": summary}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+class OrchestrateRequest(BaseModel):
+    raw_reports: List[str]
+    available_volunteers: List[Dict[str, Any]]
+
+
+@router.post("/orchestrate")
+async def ai_orchestrate(request: OrchestrateRequest, user: dict = Depends(get_current_user)):
+    """Run the complete ADK multi-agent orchestration pipeline."""
+    try:
+        action_plan = await run_orchestration_pipeline(
+            request.raw_reports, 
+            request.available_volunteers
+        )
+        return action_plan
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

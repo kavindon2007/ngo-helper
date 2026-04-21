@@ -144,3 +144,5 @@ export function DataTable({ columns, data, loading, onRowClick }) {
     </div>
   )
 }
+
+export { HealthBanner } from './HealthBanner'

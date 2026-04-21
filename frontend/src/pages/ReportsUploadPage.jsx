@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import {
   Upload, FileText, CheckCircle, AlertTriangle, Loader2,
   Trash2, Eye, Brain, Clock, X, File, Image, ArrowUpRight,
@@ -13,12 +13,7 @@ import { AIChatWidget } from '@/components/ai/AIChatWidget'
 import { formatDate, formatRelativeTime } from '@/lib/utils'
 import { cn } from '@/lib/utils'
 
-const MOCK_REPORTS = [
-  { id: 'r1', name: 'Wayanad Flood Assessment - Day 3.pdf', uploadedBy: 'Dr. Priya Nair', zone: 'Wayanad North', size: '2.4 MB', createdAt: new Date(Date.now() - 3 * 3600000), status: 'analysed', aiSummary: 'Critical water shortage, 2800 families displaced, road blocked at 3 points. Requires immediate medical team of 10+.' },
-  { id: 'r2', name: 'Kozhikode_Volunteer_Log.xlsx', uploadedBy: 'Arjun Menon', zone: 'Kozhikode Coast', size: '0.8 MB', createdAt: new Date(Date.now() - 6 * 3600000), status: 'analysed', aiSummary: 'Volunteer attendance 94%. 4 medical cases escalated. Camp at 70% capacity.' },
-  { id: 'r3', name: 'Resource_Inventory_Apr17.csv', uploadedBy: 'Suresh Babu', zone: 'All Zones', size: '0.3 MB', createdAt: new Date(Date.now() - 12 * 3600000), status: 'processing', aiSummary: null },
-  { id: 'r4', name: 'Rescue_Photos_Batch4.zip', uploadedBy: 'Fatima Begum', zone: 'Wayanad North', size: '48 MB', createdAt: new Date(Date.now() - 24 * 3600000), status: 'uploaded', aiSummary: null },
-]
+
 
 const FILE_ICONS = {
   pdf: <FileText className="w-5 h-5 text-crisis-red" />,
@@ -37,15 +32,32 @@ const STATUS_MAP = {
 }
 
 export default function ReportsUploadPage() {
-  const [reports, setReports] = useState(MOCK_REPORTS)
+  const [reports, setReports] = useState([])
   const [dragging, setDragging] = useState(false)
   const [uploads, setUploads] = useState([]) // {file, progress, status}
   const [selectedReport, setSelectedReport] = useState(null)
+  const [error, setError] = useState(null)
 
   const [isRecording, setIsRecording] = useState(false)
   const [mediaRecorder, setMediaRecorder] = useState(null)
   const [recordingTime, setRecordingTime] = useState(0)
   const [recordingInterval, setRecordingInterval] = useState(null)
+  const [isTranscribing, setIsTranscribing] = useState(false)
+  const [languageHint, setLanguageHint] = useState('Tamil')
+  const [voiceReportResult, setVoiceReportResult] = useState(null)
+
+  useEffect(() => {
+    async function fetchReports() {
+      try {
+        const data = await backendReportsService.getAll()
+        setReports(data || [])
+        setError(null)
+      } catch (err) {
+        setError("Failed to load data. Check backend connection.")
+      }
+    }
+    fetchReports()
+  }, [])
 
   function getFileIcon(name) {
     const ext = name.split('.').pop()?.toLowerCase()
@@ -128,6 +140,26 @@ export default function ReportsUploadPage() {
     }
   }
 
+
+  const loadDemoRecording = async () => {
+      setIsTranscribing(true)
+      try {
+          const response = await fetch('/sample_reports/sample_tamil.wav')
+          const blob = await response.blob()
+          const file = new File([blob], "VoiceReport_Demo.wav", { type: 'audio/wav' })
+          const formData = new FormData()
+          formData.append('file', file)
+          formData.append('language_hint', languageHint)
+          const res = await backendReportsService.uploadVoiceReport(formData)
+          setVoiceReportResult(res.report)
+          setReports(prev => [res.report, ...prev].filter((v,i,a)=>a.findIndex(t=>t.id===v.id)===i))
+      } catch(err) {
+          setError("Demo failed to load or analyse.")
+      } finally {
+          setIsTranscribing(false)
+      }
+  }
+
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -138,11 +170,24 @@ export default function ReportsUploadPage() {
         if (e.data.size > 0) chunks.push(e.data)
       }
       
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         const blob = new Blob(chunks, { type: 'audio/webm' })
         const file = new File([blob], `VoiceReport_${new Date().toISOString().replace(/[:.]/g,'-')}.webm`, { type: 'audio/webm' })
-        handleFiles([file])
         stream.getTracks().forEach(track => track.stop())
+        
+        setIsTranscribing(true)
+        try {
+          const formData = new FormData()
+          formData.append('file', file)
+          formData.append('language_hint', languageHint)
+          const res = await backendReportsService.uploadVoiceReport(formData)
+          setVoiceReportResult(res.report)
+          setReports(prev => [res.report, ...prev].filter((v,i,a)=>a.findIndex(t=>t.id===v.id)===i))
+        } catch (err) {
+          setError("Voice analysis failed")
+        } finally {
+          setIsTranscribing(false)
+        }
       }
       
       recorder.start()
@@ -181,9 +226,67 @@ export default function ReportsUploadPage() {
         subtitle="Upload field reports, assessments, and data files for AI analysis"
       />
 
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-4 rounded-xl mb-6 flex items-center gap-2">
+          <AlertTriangle className="w-5 h-5 text-red-400" />
+          {error}
+        </div>
+      )}
+
       <div className="grid lg:grid-cols-5 gap-6">
         <div className="lg:col-span-3 space-y-5">
+
+          {voiceReportResult && (
+            <div className="glass-card border border-amber-500/30 bg-amber-500/5 mb-6 animate-fade-in">
+              <div className="flex items-center justify-between p-4 border-b border-white/10">
+                <h3 className="text-amber-400 font-semibold flex items-center gap-2 text-sm">
+                  <Brain className="w-4 h-4" /> AI Extracted Report
+                </h3>
+              </div>
+              <div className="p-5 grid md:grid-cols-2 gap-6">
+                <div>
+                  <h4 className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-2">Original Transcription</h4>
+                  <p className="text-sm text-slate-200 bg-black/20 p-3 rounded-lg border border-white/5 whitespace-pre-wrap">{voiceReportResult.transcription}</p>
+                  
+                  {voiceReportResult.translation && (
+                      <div className="mt-4">
+                          <h4 className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-2">English Translation</h4>
+                          <p className="text-sm text-slate-200 bg-black/20 p-3 rounded-lg border border-white/5 whitespace-pre-wrap">{voiceReportResult.translation}</p>
+                      </div>
+                  )}
+                </div>
+                <div className="space-y-4">
+                  <h4 className="text-[10px] text-slate-400 uppercase tracking-wider font-semibold mb-2">Structured Data</h4>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="bg-white/5 p-3 rounded-lg border border-white/10">
+                      <div className="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Needs</div>
+                      <div className="text-sm font-medium text-amber-400">{voiceReportResult.need || 'Unknown'}</div>
+                    </div>
+                    <div className="bg-white/5 p-3 rounded-lg border border-white/10">
+                      <div className="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Location</div>
+                      <div className="text-sm font-medium text-white">{voiceReportResult.location || 'Unknown'}</div>
+                    </div>
+                    <div className="bg-white/5 p-3 rounded-lg border border-white/10">
+                      <div className="text-[10px] text-slate-500 uppercase tracking-wider mb-1">People Affected</div>
+                      <div className="text-sm font-medium text-white">{voiceReportResult.population || 'Unknown'}</div>
+                    </div>
+                    <div className="bg-white/5 p-3 rounded-lg border border-white/10">
+                      <div className="text-[10px] text-slate-500 uppercase tracking-wider mb-1">Urgency</div>
+                      <div className="text-sm font-medium text-crisis-red">{voiceReportResult.ai_urgency || 'Unknown'} / 10</div>
+                    </div>
+                  </div>
+                  
+                  <div className="pt-4 flex justify-end gap-3 mt-4 border-t border-white/10">
+                    <button className="btn-secondary px-4 py-2 text-xs" onClick={() => setVoiceReportResult(null)}>Edit Later</button>
+                    <button className="btn-primary px-4 py-2 text-xs" onClick={() => setVoiceReportResult(null)}>Confirm & Clear</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Drop zone */}
+
           <div
             id="report-dropzone"
             onDragOver={e => { e.preventDefault(); setDragging(true) }}
@@ -227,9 +330,24 @@ export default function ReportsUploadPage() {
                     Voice-to-Report
                     <span className="text-[10px] font-bold tracking-wider py-0.5 px-2 bg-amber-500/20 text-amber-400 rounded-full border border-amber-500/30">AI EXTRACT</span>
                   </h3>
-                  <p className="text-slate-400 text-xs text-balance">
-                    Record your field updates directly in Tamil, Hindi, or English. Gemini 2.0 automatically translates and structures the alert into JSON.
+                  <p className="text-slate-400 text-xs text-balance mb-2">
+                    Record your field updates directly in Tamil, Hindi, Telugu, or English.
                   </p>
+                  <div className="flex items-center gap-3">
+                    <select 
+                      value={languageHint} 
+                      onChange={e => setLanguageHint(e.target.value)}
+                      className="bg-navy-900 border border-white/10 text-slate-200 text-xs rounded-lg px-2 py-1 outline-none focus:border-crisis-teal"
+                    >
+                      <option value="Tamil">Tamil</option>
+                      <option value="Hindi">Hindi</option>
+                      <option value="Telugu">Telugu</option>
+                      <option value="English">English</option>
+                    </select>
+                    <button onClick={loadDemoRecording} disabled={isTranscribing} className="text-xs text-crisis-teal hover:text-crisis-teal/80 flex items-center gap-1">
+                      <File className="w-3 h-3" /> Load sample Tamil report
+                    </button>
+                  </div>
                 </div>
               </div>
               <div className="flex items-center gap-4">
@@ -241,7 +359,12 @@ export default function ReportsUploadPage() {
                     </span>
                   </div>
                 )}
-                {isRecording ? (
+                {isTranscribing ? (
+                  <div className="flex items-center gap-2 text-amber-400 font-medium text-sm">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Transcribing in {languageHint}...
+                  </div>
+                ) : isRecording ? (
                   <button onClick={stopRecording} className="btn-danger w-[120px] justify-center px-4 py-2 text-sm shadow-glow-red">
                     <Square className="w-4 h-4 mr-2" /> Stop & Process
                   </button>
