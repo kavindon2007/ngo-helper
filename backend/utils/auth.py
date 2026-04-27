@@ -16,8 +16,7 @@ async def get_current_user(
     try:
         auth = get_auth()
         if auth is None:
-            # Demo mode — return a mock user
-            return {"uid": "demo_user", "email": "demo@ngohelper.com", "name": "Demo User"}
+            raise RuntimeError("Auth service not initialized")
         decoded = auth.verify_id_token(token)
         return decoded
     except Exception as e:
@@ -42,8 +41,6 @@ async def get_current_user_with_role(user: dict = Depends(get_current_user)) -> 
 
 def require_role(allowed_roles: list[str]):
     def role_checker(user: dict = Depends(get_current_user_with_role)):
-        if user.get("uid") == "demo_user":
-            return user  # bypass in demo mode
         if user.get("role") not in allowed_roles:
             raise HTTPException(
                 status_code=403, 

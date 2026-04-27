@@ -4,6 +4,7 @@ from functools import lru_cache
 
 class Settings(BaseSettings):
     gemini_api_key: str = ""
+    google_maps_api_key: str = ""
     firebase_service_account_path: str = "./firebase-service-account.json"
     environment: str = "development"
     allowed_origins: str = "http://localhost:3000,http://localhost:5173"

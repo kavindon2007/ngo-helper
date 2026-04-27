@@ -32,3 +32,7 @@ yarn-error.log*
 # IDES
 .vscode/
 .idea/
+firebase-service-account.json
+.env
+backend/.env
+frontend/.env

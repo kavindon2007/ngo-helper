@@ -42,18 +42,13 @@ async def ai_chat(request: ChatRequest, user: dict = Depends(get_current_user)):
 async def get_recommendations(zone_id: str, user: dict = Depends(get_current_user)):
     """Get AI recommendations for a specific zone."""
     try:
-        # In production, fetch real zone data from Firestore
-        mock_zone = {
-            "id": zone_id,
-            "name": f"Zone {zone_id}",
-            "severity": "high",
-            "volunteer_count": 20,
-            "water": 40,
-            "food": 50,
-            "medical": 35,
-            "population": 5000,
-        }
-        recommendations = await get_zone_recommendations(mock_zone)
+        from services.firebase_service import FirestoreService
+        zones_service = FirestoreService("zones")
+        zone = zones_service.get(zone_id)
+        if not zone:
+            raise HTTPException(status_code=404, detail="Zone not found")
+            
+        recommendations = await get_zone_recommendations(zone)
         return {"zone_id": zone_id, "recommendations": recommendations}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

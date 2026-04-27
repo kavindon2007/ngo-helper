@@ -10,22 +10,12 @@ from datetime import datetime
 router = APIRouter()
 zones_service = FirestoreService("zones")
 
-MOCK_ZONES = [
-    {"id": "z1", "name": "Wayanad North", "district": "Wayanad", "severity": "critical", "lat": 11.6, "lng": 76.08, "volunteer_count": 42, "resources": 32, "population": 12000, "affected_families": 2800, "water": 25, "food": 40, "medical": 20, "shelter": 60, "ngo": "Red Cross India"},
-    {"id": "z2", "name": "Kozhikode Coast", "district": "Kozhikode", "severity": "high", "lat": 11.25, "lng": 75.77, "volunteer_count": 28, "resources": 55, "population": 8500, "affected_families": 1200, "water": 65, "food": 50, "medical": 45, "shelter": 70, "ngo": "Kerala Rescue"},
-    {"id": "z3", "name": "Malappuram Central", "district": "Malappuram", "severity": "medium", "lat": 11.07, "lng": 76.07, "volunteer_count": 15, "resources": 70, "population": 5200, "affected_families": 680, "water": 75, "food": 70, "medical": 65, "shelter": 80, "ngo": "Aid India"},
-    {"id": "z4", "name": "Thrissur Relief Camp", "district": "Thrissur", "severity": "stable", "lat": 10.52, "lng": 76.21, "volunteer_count": 60, "resources": 88, "population": 3800, "affected_families": 520, "water": 90, "food": 85, "medical": 90, "shelter": 95, "ngo": "UNDP Kerala"},
-    {"id": "z5", "name": "Idukki Highland", "district": "Idukki", "severity": "low", "lat": 9.9, "lng": 77.1, "volunteer_count": 11, "resources": 62, "population": 2100, "affected_families": 290, "water": 70, "food": 65, "medical": 60, "shelter": 72, "ngo": "Caritas Kerala"},
-]
-
-
 @router.get("/", response_model=List[dict])
 async def get_zones(user: dict = Depends(get_current_user)):
     try:
-        zones = zones_service.get_all(order_by="created_at")
-        return zones if zones else MOCK_ZONES
-    except Exception:
-        return MOCK_ZONES
+        return zones_service.get_all(order_by="created_at")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/{zone_id}")
@@ -34,12 +24,11 @@ async def get_zone(zone_id: str, user: dict = Depends(get_current_user)):
         zone = zones_service.get(zone_id)
         if zone:
             return zone
-    except Exception:
-        pass
-    mock = next((z for z in MOCK_ZONES if z["id"] == zone_id), None)
-    if not mock:
         raise HTTPException(status_code=404, detail="Zone not found")
-    return mock
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.post("/", status_code=201)
@@ -72,11 +61,10 @@ async def delete_zone(zone_id: str, user: dict = Depends(require_role(["NGO Admi
 async def close_crisis(zone_id: str, user: dict = Depends(require_role(["NGO Admin", "Coordinator"]))):
     """Closes a zone, generates an AAR via Gemini, and stores it as a vectorized memory."""
     try:
-        # 1. Fetch zone details realistically pulling history if needed
+        # 1. Fetch zone details
         zone = zones_service.get(zone_id)
         if not zone:
-            # Fallback to mock for testing
-            zone = next((z for z in MOCK_ZONES if z["id"] == zone_id), {"name": "Unknown Zone", "severity": "stable"})
+            raise HTTPException(status_code=404, detail="Zone not found")
             
         context_data = {
             "zone_name": zone.get("name"),

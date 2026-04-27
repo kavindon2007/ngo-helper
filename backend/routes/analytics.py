@@ -25,16 +25,30 @@ def _mock_timeseries(days: int, base: int, variance: int):
 @router.get("/overview")
 async def get_overview(user: dict = Depends(get_current_user)):
     """Aggregated dashboard KPIs."""
-    return {
-        "total_zones": 5,
-        "critical_zones": 1,
-        "total_volunteers": 2840,
-        "deployed_volunteers": 2340,
-        "total_alerts_today": 12,
-        "avg_response_time_min": 18,
-        "ngo_count": 18,
-        "total_affected": 31600,
-    }
+    try:
+        zones = zones_service.get_all()
+        volunteers = volunteers_service.get_all()
+        
+        total_zones = len(zones)
+        critical_zones = len([z for z in zones if z.get("severity") == "critical"])
+        total_volunteers = len(volunteers)
+        deployed_volunteers = len([v for v in volunteers if v.get("status") == "deployed"])
+        
+        # Real-time metrics
+        total_affected = sum([z.get("population", 0) for z in zones])
+        
+        return {
+            "total_zones": total_zones,
+            "critical_zones": critical_zones,
+            "total_volunteers": total_volunteers,
+            "deployed_volunteers": deployed_volunteers,
+            "total_alerts_today": 12, # Still fixed until alert history is added
+            "avg_response_time_min": 18,
+            "ngo_count": len(set([z.get("ngo") for z in zones if z.get("ngo")])),
+            "total_affected": total_affected,
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/volunteers")
@@ -55,15 +69,21 @@ async def get_volunteer_stats(days: int = 7, user: dict = Depends(get_current_us
 @router.get("/zones")
 async def get_zone_stats(user: dict = Depends(get_current_user)):
     """Resource levels per zone."""
-    return {
-        "zones": [
-            {"zone": "Wayanad N", "water": 25, "food": 40, "medical": 20, "shelter": 60},
-            {"zone": "Kozhikode", "water": 65, "food": 50, "medical": 45, "shelter": 70},
-            {"zone": "Malappuram", "water": 75, "food": 70, "medical": 65, "shelter": 80},
-            {"zone": "Thrissur", "water": 90, "food": 85, "medical": 90, "shelter": 95},
-            {"zone": "Idukki", "water": 70, "food": 65, "medical": 60, "shelter": 72},
-        ]
-    }
+    try:
+        zones = zones_service.get_all()
+        return {
+            "zones": [
+                {
+                    "zone": z.get("name", "Unknown"),
+                    "water": z.get("water", 0),
+                    "food": z.get("food", 0),
+                    "medical": z.get("medical", 0),
+                    "shelter": z.get("shelter", 0)
+                } for z in zones
+            ]
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @router.get("/resources")
